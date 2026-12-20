@@ -18,13 +18,41 @@ repositories {
     mavenCentral()
 }
 
+val jmh = sourceSets.create("jmh") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+
 dependencies {
     // Lombok
     compileOnly("org.projectlombok:lombok:1.18.38")
     annotationProcessor("org.projectlombok:lombok:1.18.38")
+
+    testImplementation(platform("org.junit:junit-bom:5.13.4"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    add(jmh.implementationConfigurationName, "org.openjdk.jmh:jmh-core:1.37")
+    add(jmh.annotationProcessorConfigurationName, "org.openjdk.jmh:jmh-generator-annprocess:1.37")
+}
+
+val verificationLauncher = javaToolchains.launcherFor {
+    languageVersion.set(providers.gradleProperty("verificationJavaVersion")
+        .map { JavaLanguageVersion.of(it) }.orElse(JavaLanguageVersion.of(javaVersion)))
 }
 
 tasks {
+    test {
+        javaLauncher.set(verificationLauncher)
+        useJUnitPlatform()
+    }
+    register<JavaExec>("jmh") {
+        group = "verification"
+        description = "Run JMH benchmarks (pass JMH options with --args)."
+        classpath = jmh.runtimeClasspath
+        mainClass.set("org.openjdk.jmh.Main")
+        javaLauncher.set(verificationLauncher)
+    }
     register<Jar>("sourcesJar") {
         archiveClassifier.set("sources")
         from(sourceSets.main.get().allSource)
