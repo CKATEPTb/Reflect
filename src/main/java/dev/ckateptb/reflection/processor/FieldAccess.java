@@ -28,11 +28,12 @@ final class FieldAccess {
     };
     private static final byte[] TEMPLATE = template();
     private static final MethodHandle DEFINE_HIDDEN = hiddenClassDefiner();
+    private static final MethodHandle CLASS_DATA = classDataReader();
 
     static Object link(Field field, MethodHandle getter, MethodHandle setter) {
         if (TEMPLATE == null) return null;
         return CACHE.get(field.getDeclaringClass()).computeIfAbsent(field,
-                ignored -> define(new MethodHandle[]{getter, setter}));
+                ignored -> define(getter, setter));
     }
 
     private static byte[] template() {
@@ -55,17 +56,27 @@ final class FieldAccess {
         }
     }
 
-    private static Object define(MethodHandle[] handles) {
+    private static MethodHandle classDataReader() {
+        if (DEFINE_HIDDEN == null) return null;
         try {
-            Class<?> type;
-            if (DEFINE_HIDDEN != null) {
-                MethodHandles.Lookup lookup = (MethodHandles.Lookup) DEFINE_HIDDEN.invoke(
-                        MethodHandles.lookup(), TEMPLATE, (Object) handles, true);
-                type = lookup.lookupClass();
+            return MethodHandles.lookup().findStatic(MethodHandles.class, "classData",
+                    MethodType.methodType(Object.class, MethodHandles.Lookup.class, String.class, Class.class));
+        } catch (ReflectiveOperationException | SecurityException e) {
+            return null;
+        }
+    }
+
+    private static Object define(MethodHandle getter, MethodHandle setter) {
+        // Class initialization is synchronous. Return the instance through the same
+        // bootstrap data instead of looking up and invoking a constructor per field.
+        Object[] data = {getter, setter, null};
+        try {
+            if (CLASS_DATA != null) {
+                DEFINE_HIDDEN.invoke(MethodHandles.lookup(), TEMPLATE, (Object) data, true);
             } else {
-                type = new Loader(handles).define();
+                new Loader(data).initialize();
             }
-            return type.getConstructor().newInstance();
+            return data[2];
         } catch (Throwable e) {
             if (e instanceof Error && !(e instanceof LinkageError)) throw (Error) e;
             return null;
@@ -74,46 +85,47 @@ final class FieldAccess {
 
     // Older JVMs need an isolated namespace to reuse the template's name. The loader
     // has no application parent and can be collected with the declaring class's cache.
-    private static final class Loader extends ClassLoader implements Supplier<MethodHandle[]> {
-        private final MethodHandle[] handles;
+    private static final class Loader extends ClassLoader implements Supplier<Object[]> {
+        private final Object[] data;
 
-        Loader(MethodHandle[] handles) {
+        Loader(Object[] data) {
             super(null);
-            this.handles = handles;
+            this.data = data;
         }
 
-        Class<?> define() {
-            return defineClass(null, TEMPLATE, 0, TEMPLATE.length);
+        void initialize() throws ClassNotFoundException {
+            Class<?> type = defineClass(null, TEMPLATE, 0, TEMPLATE.length);
+            Class.forName(type.getName(), true, this);
         }
 
         @Override
-        public MethodHandle[] get() {
-            return handles;
+        public Object[] get() {
+            return data;
         }
     }
 
-    // The isolated copy must only reference bootstrap classes.
+    // Only hidden copies share a runtime package with FieldAccess.
+    static Object[] classData(MethodHandles.Lookup lookup) throws Throwable {
+        return (Object[]) CLASS_DATA.invoke(lookup, "_", Object[].class);
+    }
     public static final class Accessor implements Function<Object, Object>, BiConsumer<Object, Object> {
         private static final MethodHandle GET;
         private static final MethodHandle SET;
 
         static {
-            MethodHandle[] handles = handles();
-            GET = handles[0];
-            SET = handles[1];
+            Object[] data = bootstrap();
+            GET = (MethodHandle) data[0];
+            SET = (MethodHandle) data[1];
+            data[2] = new Accessor();
         }
 
         @SneakyThrows
-        private static MethodHandle[] handles() {
+        private static Object[] bootstrap() {
             MethodHandles.Lookup lookup = MethodHandles.lookup();
-            if (!lookup.lookupClass().getName().contains("/")) {
-                ClassLoader loader = Accessor.class.getClassLoader();
-                // A classpath scanner can initialize the original, unspecialized template.
-                return loader instanceof Supplier<?> ? (MethodHandle[]) ((Supplier<?>) loader).get() : new MethodHandle[2];
-            }
-            MethodHandle data = lookup.findStatic(MethodHandles.class, "classData",
-                    MethodType.methodType(Object.class, MethodHandles.Lookup.class, String.class, Class.class));
-            return (MethodHandle[]) data.invoke(lookup, "_", MethodHandle[].class);
+            if (lookup.lookupClass().getName().contains("/")) return FieldAccess.classData(lookup);
+            ClassLoader loader = Accessor.class.getClassLoader();
+            // A classpath scanner can initialize the original, unspecialized template.
+            return loader instanceof Supplier<?> ? (Object[]) ((Supplier<?>) loader).get() : new Object[3];
         }
 
         @Override
