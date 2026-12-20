@@ -153,6 +153,11 @@ public class ReflectionBenchmark {
     }
 
     @Benchmark
+    public int invokeArrayDirect() {
+        return target.add((int) arguments[0]);
+    }
+
+    @Benchmark
     public int invokeArrayJdk() throws ReflectiveOperationException {
         return (int) jdkAdd.invoke(target, arguments);
     }
@@ -205,6 +210,11 @@ public class ReflectionBenchmark {
     @Benchmark
     public Sample constructReflect() {
         return constructor.invoke(input).getValue();
+    }
+
+    @Benchmark
+    public Sample constructArrayDirect() {
+        return new Sample((int) arguments[0]);
     }
 
     @Benchmark
