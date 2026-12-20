@@ -29,13 +29,44 @@ A lightweight Java threadsafe reflection utility library providing a fluent, cac
 
 * Type-Safe Wrappers: Reflective handles provide compile-time safety and automatic generic casting.
 
-* High Performance: Internal caching of reflection metadata and use of MethodHandle/VarHandle optimizations.
+* High Performance: Indexed member lookup and automatically linked field, method and constructor accessors.
 
-* Thread-Safe: Fully synchronized and safe for concurrent use in multithreaded environments.
+* Thread-Safe Metadata: Concurrent lookups reuse immutable snapshots. Access to mutable target objects still follows Java's usual synchronization rules.
 
 * Annotation & Modifier Queries: Simplified APIs to check annotations and modifiers on members.
 
 * Functional Utilities: map, flatMap, and peek for functional-style reflection flows.
+
+## ⚡ Performance
+
+Average time per operation in nanoseconds (ns/op). **Lower is better.**
+
+### Java 11
+
+| Operation | Direct Java | Java reflection | Reflect |
+|---|---:|---:|---:|
+| Read `int` field | 1.14 | 2.24 | 2.25 |
+| Write `int` field | 0.42 | 1.76 | 1.78 |
+| Invoke `int add(int)` | 1.27 | 5.91 | 3.73 |
+| Invoke no-argument method | 1.29 | 2.77 | 2.18 |
+| Invoke static method | 1.14 | 2.61 | 2.10 |
+| Construct instance | 2.97 | 6.23 | 4.21 |
+| Lookup + read `int` field | — | 9.28 | 8.79 |
+| Lookup + invoke `int add(int)` | — | 22.51 | 11.30 |
+
+### Java 25
+
+| Operation | Direct Java | Java reflection | Reflect |
+|---|---:|---:|---:|
+| Read `int` field | 0.39 | 2.85 | 0.87 |
+| Write `int` field | 0.45 | 2.80 | 1.01 |
+| Invoke `int add(int)` | 0.42 | 4.15 | 1.83 |
+| Invoke no-argument method | 0.37 | 3.37 | 1.31 |
+| Invoke static method | 0.32 | 2.75 | 1.50 |
+| Construct instance | 1.91 | 3.93 | 2.20 |
+| Lookup + read `int` field | — | 10.77 | 4.47 |
+| Lookup + invoke `int add(int)` | — | 15.74 | 6.19 |
+
 
 ## 📦 Installation
 
@@ -176,12 +207,12 @@ Getting and Setting Values
 
 ```java
 public void example() {
-    // Update an instance field value
+    // Update a mutable instance field
     Reflect.on(existing)
-        .getFieldWithName("name")
-        .setValue("Bob")                     // set field to "Bob"
-        .updateValue(old -> old + " Smith") // append suffix
-        .getValue();                          // read back: "Bob Smith"
+        .<Integer>getFieldWithName("age")
+        .setValue(30)
+        .updateValue(old -> old + 1)
+        .getValue(); // 31
 }
 ```
 
@@ -228,6 +259,32 @@ public void example() {
             .getValue();             // unwrap: "Hello, World! I'm Alice"
 }
 ```
+
+### Performance-sensitive code
+
+`getValue()`, `setValue()` and `invoke()` automatically link and reuse accessors. No manual
+handle setup, explicit receiver or extra execution step is required.
+
+```java
+int age = Reflect.on(existing).<Integer>getFieldWithName("age").getValue();
+String message = Reflect.on(existing)
+        .getMethodWithNameAndParameters("greet", String.class)
+        .invoke("World").<String>cast().getValue();
+```
+
+In a loop on the same instance, keep the bound member to skip the name lookup as well:
+
+```java
+var age = Reflect.on(existing).<Integer>getFieldWithName("age");
+var greet = Reflect.on(existing).getMethodWithNameAndParameters("greet", String.class).cast(String.class);
+age.setValue(age.getValue() + 1);
+String message = greet.invoke("World").getValue();
+```
+
+Reflect shares accessors, not receivers. A bound member retains its instance for as long
+as you keep it. Recompile callers to pick up the fixed-arity `invoke` overloads for zero,
+one and two arguments. Existing compiled calls and explicit `Object[]` arguments still work.
+Module access rules apply.
 
 ### 🤝 Fluent Utilities
 
