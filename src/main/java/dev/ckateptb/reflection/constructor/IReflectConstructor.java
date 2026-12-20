@@ -3,6 +3,8 @@ package dev.ckateptb.reflection.constructor;
 import dev.ckateptb.reflection.parameter.ReflectParameter;
 import dev.ckateptb.reflection.type.IReflectClass;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Constructor;
 import java.util.Collection;
 import java.util.Optional;
@@ -21,6 +23,51 @@ public interface IReflectConstructor<T> extends IReflectClass<T> {
      * @return the raw Constructor
      */
     Constructor<T> getRaw();
+
+    /**
+     * Resolves the constructor for typed calls without boxing or an argument array.
+     * Resolve once and reuse the handle.
+     *
+     * @return a handle accepting the declared parameters and returning the new instance
+     * @throws IllegalAccessException if the constructor is not accessible to Reflect
+     */
+    default MethodHandle unreflect() throws IllegalAccessException {
+        Constructor<T> constructor = this.getRaw();
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        try {
+            return lookup.unreflectConstructor(constructor);
+        } catch (IllegalAccessException e) {
+            return MethodHandles.privateLookupIn(constructor.getDeclaringClass(), lookup).unreflectConstructor(constructor);
+        }
+    }
+
+    /**
+     * Invokes this constructor without allocating a varargs array at the call site.
+     *
+     * @return the wrapped new instance
+     */
+    default IReflectClass<T> invoke() {
+        return this.invoke(ReflectConstructor.EMPTY_ARGUMENTS);
+    }
+
+    /**
+     * Invokes this constructor with one argument.
+     * @param argument the argument
+     * @return the wrapped new instance
+     */
+    default IReflectClass<T> invoke(Object argument) {
+        return this.invoke(new Object[]{argument});
+    }
+
+    /**
+     * Invokes this constructor with two arguments.
+     * @param first the first argument
+     * @param second the second argument
+     * @return the wrapped new instance
+     */
+    default IReflectClass<T> invoke(Object first, Object second) {
+        return this.invoke(new Object[]{first, second});
+    }
 
     /**
      * Invokes this constructor with the provided arguments, returning a reflective handle to the new instance.
