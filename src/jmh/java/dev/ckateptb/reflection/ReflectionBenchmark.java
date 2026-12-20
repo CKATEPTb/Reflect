@@ -300,13 +300,34 @@ public class ReflectionBenchmark {
     }
 
     @Benchmark
+    public void lookupAndWriteJdk() throws ReflectiveOperationException {
+        Field member = Sample.class.getDeclaredField("value");
+        member.setAccessible(true);
+        member.setInt(target, ++input);
+    }
+
+    @Benchmark
     public void lookupAndWriteReflect() {
         Reflect.on(target).<Integer>getFieldWithName("value").setValue(++input);
     }
 
     @Benchmark
+    public Sample lookupAndConstructJdk() throws ReflectiveOperationException {
+        Constructor<Sample> member = Sample.class.getDeclaredConstructor(int.class);
+        member.setAccessible(true);
+        return member.newInstance(input);
+    }
+
+    @Benchmark
     public Sample lookupAndConstructReflect() {
         return Reflect.on(Sample.class).getConstructorWithParameters(int.class).invoke(input).getValue();
+    }
+
+    @Benchmark
+    public Object lookupAndNoArgsJdk() throws ReflectiveOperationException {
+        Method member = Sample.class.getDeclaredMethod("tag");
+        member.setAccessible(true);
+        return member.invoke(target);
     }
 
     @Benchmark
