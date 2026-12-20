@@ -16,9 +16,13 @@ import java.lang.annotation.Annotation;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
+import java.util.Arrays;
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.List;
 import java.util.Map;
+import java.util.NoSuchElementException;
+import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -30,117 +34,253 @@ import java.util.stream.Collectors;
  */
 @RequiredArgsConstructor
 public class ReflectClass<T> extends FlagTracker implements IReflectClass<T> {
+    static final Class<?>[] NO_PARAMETERS = new Class<?>[0];
     /**
      * The underlying {@link Class} object reflected by this instance.
      */
     @Getter
     protected final Class<T> type;
-    /**
-     * Cache for reflective field wrappers.
-     */
-    private final Map<Field, ReflectField<?>> fields = new HashMap<>(); // Кеш полей
-    /**
-     * Cache for reflective method wrappers.
-     */
-    private final Map<Method, ReflectMethod<?>> methods = new HashMap<>();
-    /**
-     * Cache for reflective constructor wrappers.
-     */
-    private final Map<Constructor<T>, ReflectConstructor<T>> constructors = new HashMap<>();
 
+    // Each flag publishes both the snapshot and its index. Neither is modified after publication.
+    private List<IReflectField<?>> fields;
+    private NameIndex<IReflectField<?>> fieldsByName;
+    private List<IReflectMethod<?>> methods;
+    private NameIndex<Overloads<IReflectMethod<?>>> methodsByName;
+    private List<IReflectConstructor<T>> constructors;
+    private Overloads<IReflectConstructor<T>> constructorsBySignature;
 
-    /**
-     * {@inheritDoc}
-     * <p>
-     * Populates and filters the cached fields, including inherited ones, on first access.
-     * </p>
-     */
-    public synchronized Collection<IReflectField<?>> getFieldsByFilter(Predicate<IReflectField<?>> filter) {
-        if (!this.hasFlag(Flag.FIELDS_CACHED)) {
-            synchronized (this.fields) {
-                if (!this.hasFlag(Flag.FIELDS_CACHED)) {
-                    Class<? super T> superclass = this.type.getSuperclass();
-                    for (Field field : this.type.getDeclaredFields()) {
-                        this.fields.computeIfAbsent(field, ReflectField::new);
-                    }
-                    if (superclass != null) {
-                        Reflect.on(superclass).getFields().forEach(field -> {
-                            if (field instanceof ReflectField<?>) {
-                                this.fields.computeIfAbsent(field.getRaw(), (key) -> (ReflectField<?>) field);
-                            }
-                        });
-                    }
-                    this.addFlag(Flag.FIELDS_CACHED);
-                }
-            }
+    private synchronized void cacheFields() {
+        if (this.hasFlag(Flag.FIELDS_CACHED)) return;
+        Map<Field, IReflectField<?>> members = new HashMap<>();
+        for (Field field : this.type.getDeclaredFields()) {
+            members.computeIfAbsent(field, ReflectField::new);
         }
-        return this.fields.values()
-                .stream()
-                .filter(filter)
-                .collect(Collectors.toUnmodifiableList());
+        Class<? super T> superclass = this.type.getSuperclass();
+        if (superclass != null) {
+            Reflect.on(superclass).getFields().forEach(field -> members.computeIfAbsent(field.getRaw(), key -> field));
+        }
+        this.fields = List.copyOf(members.values());
+        Map<String, IReflectField<?>> index = new HashMap<>();
+        for (IReflectField<?> field : this.fields) {
+            index.putIfAbsent(field.getName(), field);
+        }
+        this.fieldsByName = new NameIndex<>(index);
+        this.addFlag(Flag.FIELDS_CACHED);
     }
 
-    /**
-     * {@inheritDoc}
-     * <p>
-     * Populates and filters the cached methods, including inherited and interface methods, on first access.
-     * </p>
-     */
-    public synchronized Collection<IReflectMethod<?>> getMethodsByFilter(Predicate<IReflectMethod<?>> filter) {
-        if (!this.hasFlag(Flag.METHODS_CACHED)) {
-            synchronized (this.methods) {
-                if (!this.hasFlag(Flag.METHODS_CACHED)) {
-                    Class<? super T> superclass = this.type.getSuperclass();
-                    for (Method method : this.type.getDeclaredMethods()) {
-                        this.methods.computeIfAbsent(method, ReflectMethod::new);
-                    }
-                    if (superclass != null) {
-                        Reflect.on(superclass).getMethodsByFilter(ignored -> true).forEach(method -> {
-                            if (method instanceof ReflectMethod<?>) {
-                                this.methods.computeIfAbsent(method.getRaw(), (key) -> (ReflectMethod<?>) method);
-                            }
-                        });
-                    }
-                    for (Class<?> clazz : this.type.getInterfaces()) {
-                        Reflect.on(clazz).getMethodsByFilter(ignored -> true).forEach(method -> {
-                            if (method instanceof ReflectMethod<?>) {
-                                this.methods.computeIfAbsent(method.getRaw(), (key) -> (ReflectMethod<?>) method);
-                            }
-                        });
-                    }
-                    this.addFlag(Flag.METHODS_CACHED);
-                }
-            }
-        }
-        return this.methods.values()
-                .stream()
-                .filter(filter)
-                .collect(Collectors.toUnmodifiableList());
+    @Override
+    public Collection<IReflectField<?>> getFields() {
+        // Subclasses may implement a restricted view by overriding get*ByFilter.
+        if (getClass() != ReflectClass.class) return IReflectClass.super.getFields();
+        if (!this.hasFlag(Flag.FIELDS_CACHED)) this.cacheFields();
+        return this.fields;
     }
 
-    /**
-     * {@inheritDoc}
-     * <p>
-     * Populates and filters the cached constructors on first access.
-     * </p>
-     */
+    @Override
+    public Collection<IReflectField<?>> getFieldsByFilter(Predicate<IReflectField<?>> filter) {
+        if (!this.hasFlag(Flag.FIELDS_CACHED)) this.cacheFields();
+        return this.fields.stream().filter(filter).collect(Collectors.toUnmodifiableList());
+    }
+
     @Override
     @SuppressWarnings("unchecked")
+    public <R> Optional<IReflectField<R>> findFieldWithName(String name) {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.findFieldWithName(name);
+        if (!this.hasFlag(Flag.FIELDS_CACHED)) this.cacheFields();
+        return Optional.ofNullable((IReflectField<R>) this.fieldsByName.get(name));
+    }
+
+    @Override
+    @SuppressWarnings("unchecked")
+    public <R> IReflectField<R> getFieldWithName(String name) {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.getFieldWithName(name);
+        if (!this.hasFlag(Flag.FIELDS_CACHED)) this.cacheFields();
+        IReflectField<?> field = this.fieldsByName.get(name);
+        if (field == null) throw new NoSuchElementException("No value present");
+        return (IReflectField<R>) field;
+    }
+
+    private synchronized void cacheMethods() {
+        if (this.hasFlag(Flag.METHODS_CACHED)) return;
+        Map<Method, IReflectMethod<?>> members = new HashMap<>();
+        for (Method method : this.type.getDeclaredMethods()) {
+            members.computeIfAbsent(method, ReflectMethod::new);
+        }
+        Class<? super T> superclass = this.type.getSuperclass();
+        if (superclass != null) inheritMethods(members, superclass);
+        for (Class<?> parent : this.type.getInterfaces()) {
+            inheritMethods(members, parent);
+        }
+        this.methods = List.copyOf(members.values());
+        Map<String, Overloads<IReflectMethod<?>>> index = new HashMap<>();
+        // Overrides and bridge methods can share a signature. Match the first entry in getMethods().
+        for (IReflectMethod<?> method : this.methods) {
+            index.computeIfAbsent(method.getName(), key -> new Overloads<>())
+                    .add(method.getRaw().getParameterTypes(), method);
+        }
+        this.methodsByName = new NameIndex<>(index);
+        this.addFlag(Flag.METHODS_CACHED);
+    }
+
+    private static void inheritMethods(Map<Method, IReflectMethod<?>> members, Class<?> parent) {
+        Reflect.on(parent).getMethods().forEach(method -> members.computeIfAbsent(method.getRaw(), key -> method));
+    }
+
+    @Override
+    public Collection<IReflectMethod<?>> getMethods() {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.getMethods();
+        if (!this.hasFlag(Flag.METHODS_CACHED)) this.cacheMethods();
+        return this.methods;
+    }
+
+    @Override
+    public Collection<IReflectMethod<?>> getMethodsByFilter(Predicate<IReflectMethod<?>> filter) {
+        if (!this.hasFlag(Flag.METHODS_CACHED)) this.cacheMethods();
+        return this.methods.stream().filter(filter).collect(Collectors.toUnmodifiableList());
+    }
+
+    @Override
+    public Optional<IReflectMethod<?>> findMethodWithNameAndParameters(String name, Class<?>... params) {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.findMethodWithNameAndParameters(name, params);
+        if (!this.hasFlag(Flag.METHODS_CACHED)) this.cacheMethods();
+        Overloads<IReflectMethod<?>> methods = this.methodsByName.get(name);
+        return Optional.ofNullable(methods == null ? null : methods.find(params));
+    }
+
+    @Override
+    public IReflectMethod<?> getMethodWithNameAndParameters(String name) {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.getMethodWithNameAndParameters(name);
+        Overloads<IReflectMethod<?>> methods = this.requireMethods(name);
+        if (methods.zero == null) throw new NoSuchElementException("No value present");
+        return methods.zero;
+    }
+
+    @Override
+    public IReflectMethod<?> getMethodWithNameAndParameters(String name, Class<?> parameter) {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.getMethodWithNameAndParameters(name, parameter);
+        return this.requireMethods(name).requireOne(parameter);
+    }
+
+    private Overloads<IReflectMethod<?>> requireMethods(String name) {
+        if (!this.hasFlag(Flag.METHODS_CACHED)) this.cacheMethods();
+        Overloads<IReflectMethod<?>> methods = this.methodsByName.get(name);
+        if (methods == null) throw new NoSuchElementException("No value present");
+        return methods;
+    }
+
+    @SuppressWarnings("unchecked")
+    private synchronized void cacheConstructors() {
+        if (this.hasFlag(Flag.CONSTRUCTORS_CACHED)) return;
+        Map<Constructor<T>, IReflectConstructor<T>> members = new HashMap<>();
+        for (Constructor<T> constructor : (Constructor<T>[]) this.type.getDeclaredConstructors()) {
+            members.computeIfAbsent(constructor, ReflectConstructor::new);
+        }
+        this.constructors = List.copyOf(members.values());
+        this.constructorsBySignature = new Overloads<>();
+        for (IReflectConstructor<T> constructor : this.constructors) {
+            this.constructorsBySignature.add(constructor.getRaw().getParameterTypes(), constructor);
+        }
+        this.addFlag(Flag.CONSTRUCTORS_CACHED);
+    }
+
+    @Override
+    public Collection<IReflectConstructor<T>> getConstructors() {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.getConstructors();
+        if (!this.hasFlag(Flag.CONSTRUCTORS_CACHED)) this.cacheConstructors();
+        return this.constructors;
+    }
+
+    @Override
     public Collection<IReflectConstructor<T>> getConstructorsByFilter(Predicate<IReflectConstructor<T>> filter) {
-        if (!this.hasFlag(Flag.CONSTRUCTORS_CACHED)) {
-            synchronized (this.constructors) {
-                if (!this.hasFlag(Flag.CONSTRUCTORS_CACHED)) {
-                    for (Constructor<T> constructor : (Constructor<T>[]) this.type.getDeclaredConstructors()) {
-                        this.constructors.computeIfAbsent(constructor, ReflectConstructor::new);
-                    }
-                    this.addFlag(Flag.CONSTRUCTORS_CACHED);
+        if (!this.hasFlag(Flag.CONSTRUCTORS_CACHED)) this.cacheConstructors();
+        return this.constructors.stream().filter(filter).collect(Collectors.toUnmodifiableList());
+    }
+
+    @Override
+    public Optional<IReflectConstructor<T>> findConstructorWithParameters(Class<?>... params) {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.findConstructorWithParameters(params);
+        if (!this.hasFlag(Flag.CONSTRUCTORS_CACHED)) this.cacheConstructors();
+        return Optional.ofNullable(this.constructorsBySignature.find(params));
+    }
+
+    @Override
+    public IReflectConstructor<T> getConstructorWithParameters(Class<?> parameter) {
+        if (getClass() != ReflectClass.class) return IReflectClass.super.getConstructorWithParameters(parameter);
+        if (!this.hasFlag(Flag.CONSTRUCTORS_CACHED)) this.cacheConstructors();
+        return this.constructorsBySignature.requireOne(parameter);
+    }
+
+    // Keep the common lookup small enough for HotSpot to inline along with the bound wrapper.
+    // A collision falls back to the original index, including for non-interned names.
+    private static final class NameIndex<M> {
+        private final Map.Entry<String, M>[] slots;
+        private final Map<String, M> collisions;
+
+        @SuppressWarnings("unchecked")
+        NameIndex(Map<String, M> entries) {
+            this.slots = new Map.Entry[Math.max(1, Integer.highestOneBit(entries.size()) * 2)];
+            boolean collided = false;
+            for (Map.Entry<String, M> entry : entries.entrySet()) {
+                int slot = entry.getKey().hashCode() & (slots.length - 1);
+                if (slots[slot] != null) collided = true;
+                else slots[slot] = entry;
+            }
+            this.collisions = collided ? entries : null;
+        }
+
+        M get(String name) {
+            if (name == null) return null;
+            Map.Entry<String, M> entry = slots[name.hashCode() & (slots.length - 1)];
+            if (entry == null) return null;
+            String key = entry.getKey();
+            if (key == name || key.equals(name)) return entry.getValue();
+            return collisions == null ? null : collisions.get(name);
+        }
+    }
+
+    // Zero- and one-parameter lookups need neither a signature key nor a temporary array.
+    private static final class Overloads<M> {
+        private M zero;
+        private Class<?> unaryType;
+        private M unary;
+        private Map<Class<?>, M> otherUnary;
+        private Map<List<Class<?>>, M> many;
+
+        void add(Class<?>[] parameters, M member) {
+            if (parameters.length == 0) {
+                if (zero == null) zero = member;
+            } else if (parameters.length == 1) {
+                // Most names have only one unary signature. Avoid a second map and lookup for it.
+                if (unary == null) {
+                    unaryType = parameters[0];
+                    unary = member;
+                } else if (parameters[0] != unaryType) {
+                    if (otherUnary == null) otherUnary = new HashMap<>(2);
+                    otherUnary.putIfAbsent(parameters[0], member);
                 }
+            } else {
+                if (many == null) many = new HashMap<>(2);
+                many.putIfAbsent(Arrays.asList(parameters), member);
             }
         }
-        return this.constructors.values()
-                .stream()
-                .filter(filter)
-                .collect(Collectors.toUnmodifiableList());
+
+        M find(Class<?>[] parameters) {
+            if (parameters == null) return null;
+            if (parameters.length == 0) return zero;
+            if (parameters.length == 1) return findOne(parameters[0]);
+            return many == null ? null : many.get(Arrays.asList(parameters));
+        }
+
+        private M findOne(Class<?> type) {
+            if (type == unaryType) return unary;
+            return otherUnary == null ? null : otherUnary.get(type);
+        }
+
+        M requireOne(Class<?> type) {
+            M member = findOne(type);
+            if (member == null) throw new NoSuchElementException("No value present");
+            return member;
+        }
     }
 
     /**

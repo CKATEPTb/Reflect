@@ -8,9 +8,10 @@ import dev.ckateptb.reflection.api.ValueHolder;
 import dev.ckateptb.reflection.constructor.IReflectConstructor;
 import dev.ckateptb.reflection.field.IReflectField;
 import dev.ckateptb.reflection.method.IReflectMethod;
-import dev.ckateptb.reflection.parameter.ReflectParameter;
+
 
 import java.lang.annotation.Annotation;
+import java.lang.reflect.Executable;
 import java.lang.reflect.Parameter;
 import java.util.Arrays;
 import java.util.Collection;
@@ -398,9 +399,7 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return methods with exactly the given parameters
      */
     default Collection<IReflectMethod<?>> getMethodsWithParameters(Parameter... params) {
-        return this.getMethodsByFilter((method) -> Arrays.equals(method.getParameters().stream()
-                .map(ReflectParameter::getRaw)
-                .toArray(Parameter[]::new), params));
+        return this.getMethodsByFilter(method -> Arrays.equals(method.getRaw().getParameters(), params));
     }
 
     /**
@@ -452,9 +451,7 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return methods with exactly the given parameter types
      */
     default Collection<IReflectMethod<?>> getMethodsWithParameters(Class<?>... params) {
-        return this.getMethodsByFilter((method) -> Arrays.equals(method.getParameters().stream()
-                .map(ReflectParameter::getType)
-                .toArray(Class<?>[]::new), params));
+        return this.getMethodsByFilter(method -> Arrays.equals(method.getRaw().getParameterTypes(), params));
     }
 
     /**
@@ -506,7 +503,7 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return methods with exactly the given reflective parameter types
      */
     default Collection<IReflectMethod<?>> getMethodsWithParameters(IReflectClass<?>... params) {
-        return this.getMethodsWithParameters(Arrays.stream(params).map(IReflectClass::getType).toArray(Class[]::new));
+        return this.getMethodsWithParameters(parameterTypes(params));
     }
 
     /**
@@ -558,9 +555,7 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return methods with exactly the given parameter names
      */
     default Collection<IReflectMethod<?>> getMethodsWithParameters(String... paramNames) {
-        return this.getMethodsByFilter((method) -> Arrays.equals(method.getParameters().stream()
-                .map(ReflectParameter::getName)
-                .toArray(String[]::new), paramNames));
+        return this.getMethodsByFilter(method -> matchesNames(method.getRaw(), paramNames));
     }
 
     /**
@@ -733,7 +728,7 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return an Optional containing the method if found
      */
     default Optional<IReflectMethod<?>> findMethodWithNameAndParameters(String name) {
-        return this.getMethodsWithParameters(new Parameter[0]).stream().filter(method -> method.getName().equals(name)).findFirst();
+        return this.findMethodWithNameAndParameters(name, ReflectClass.NO_PARAMETERS);
     }
 
     /**
@@ -755,7 +750,19 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return an Optional containing the method if found
      */
     default Optional<IReflectMethod<?>> findMethodWithNameAndParameters(String name, Class<?>... params) {
-        return this.getMethodsWithParameters(params).stream().filter(method -> method.getName().equals(name)).findFirst();
+        return this.findFirstMethodByFilter(method -> method.getName().equals(name)
+                && Arrays.equals(method.getRaw().getParameterTypes(), params));
+    }
+
+    /**
+     * Finds a method with exactly one parameter, without a varargs array at the call site.
+     * @param name the method name
+     * @param parameter the parameter type
+     * @return the method
+     * @throws java.util.NoSuchElementException if the method is not found
+     */
+    default IReflectMethod<?> getMethodWithNameAndParameters(String name, Class<?> parameter) {
+        return this.getMethodWithNameAndParameters(name, new Class<?>[]{parameter});
     }
 
     /**
@@ -778,7 +785,7 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return an Optional containing the method if found
      */
     default Optional<IReflectMethod<?>> findMethodWithNameAndParameters(String name, IReflectClass<?>... params) {
-        return this.findMethodWithNameAndParameters(name, Arrays.stream(params).map(IReflectClass::getType).toArray(Class[]::new));
+        return this.findMethodWithNameAndParameters(name, parameterTypes(params));
     }
 
     /**
@@ -801,7 +808,8 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return an Optional containing the method if found
      */
     default Optional<IReflectMethod<?>> findMethodWithNameAndParameters(String name, String... paramNames) {
-        return this.getMethodsWithParameters(paramNames).stream().filter(method -> method.getName().equals(name)).findFirst();
+        return this.findFirstMethodByFilter(method -> method.getName().equals(name)
+                && matchesNames(method.getRaw(), paramNames));
     }
 
     /**
@@ -934,10 +942,17 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return an optional of {@link IReflectConstructor}
      */
     default Optional<IReflectConstructor<T>> findConstructorWithParameters(Class<?>... params) {
-        return this.getConstructorsByFilter(constructor ->
-                Arrays.equals(constructor.getParameters().stream()
-                        .map(ReflectParameter::getType)
-                        .toArray(Class[]::new), params)).stream().findFirst();
+        return this.findFirstConstructorByFilter(constructor -> Arrays.equals(constructor.getRaw().getParameterTypes(), params));
+    }
+
+    /**
+     * Finds a constructor with exactly one parameter.
+     * @param parameter the parameter type
+     * @return the constructor
+     * @throws java.util.NoSuchElementException if the constructor is not found
+     */
+    default IReflectConstructor<T> getConstructorWithParameters(Class<?> parameter) {
+        return this.getConstructorWithParameters(new Class<?>[]{parameter});
     }
 
     /**
@@ -979,7 +994,7 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return an optional of {@link IReflectConstructor}
      */
     default Optional<IReflectConstructor<T>> findConstructorWithParameters(IReflectClass<?>... params) {
-        return this.findConstructorWithParameters(Arrays.stream(params).map(IReflectClass::getType).toArray(Class[]::new));
+        return this.findConstructorWithParameters(parameterTypes(params));
     }
 
     /**
@@ -1000,10 +1015,22 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return an optional of {@link IReflectConstructor}
      */
     default Optional<IReflectConstructor<T>> findConstructorWithParameters(String... paramNames) {
-        return this.getConstructorsByFilter(constructor ->
-                Arrays.equals(constructor.getParameters().stream()
-                        .map(ReflectParameter::getName)
-                        .toArray(String[]::new), paramNames)).stream().findFirst();
+        return this.findFirstConstructorByFilter(constructor -> matchesNames(constructor.getRaw(), paramNames));
+    }
+
+    private static Class<?>[] parameterTypes(IReflectClass<?>[] params) {
+        Class<?>[] types = new Class<?>[params.length];
+        for (int i = 0; i < params.length; i++) types[i] = params[i].getType();
+        return types;
+    }
+
+    private static boolean matchesNames(Executable executable, String[] names) {
+        if (names == null || executable.getParameterCount() != names.length) return false;
+        Parameter[] params = executable.getParameters();
+        for (int i = 0; i < params.length; i++) {
+            if (!params[i].getName().equals(names[i])) return false;
+        }
+        return true;
     }
 
     /**
@@ -1023,8 +1050,7 @@ public interface IReflectClass<T> extends ModifierHolder, AnnotationHolder, Valu
      * @return an Optional containing the default constructor
      */
     default Optional<IReflectConstructor<T>> findDefaultConstructor() {
-        return getConstructorsByFilter(c -> c.getParameters().isEmpty())
-                .stream().findFirst();
+        return this.findConstructorWithParameters(ReflectClass.NO_PARAMETERS);
     }
 
     /**
