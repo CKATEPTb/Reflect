@@ -279,6 +279,27 @@ class ReflectTest {
     }
 
     @Test
+    void argumentArraysAreValidatedBeforeCallingConstructorsAndBinaryMethods() {
+        var type = Reflect.on(Sample.class);
+        var empty = type.getDefaultConstructor();
+        var single = type.getConstructorWithParameters(int.class);
+        var pair = Reflect.on(new Calls(10)).getMethodWithNameAndParameters("pair", long.class, long.class);
+        assertEquals(1, empty.invoke((Object[]) null).getValue().value);
+        assertEquals(42, single.invoke(new Object[]{(short) 42}).getValue().value);
+        assertEquals(13L, pair.invoke(new Object[]{1, 2L}).getValue());
+        assertEquals(IllegalArgumentException.class,
+                assertThrows(RuntimeException.class, () -> empty.invoke(new Object[]{1})).getCause().getClass());
+        assertEquals(NullPointerException.class,
+                assertThrows(RuntimeException.class, () -> single.invoke((Object[]) null)).getCause().getClass());
+        assertEquals(IllegalArgumentException.class,
+                assertThrows(RuntimeException.class, () -> pair.invoke(new Object[]{1})).getCause().getClass());
+        assertEquals(IllegalArgumentException.class,
+                assertThrows(RuntimeException.class, () -> pair.invoke(new Object[]{1, 2, 3})).getCause().getClass());
+        assertEquals(NullPointerException.class,
+                assertThrows(RuntimeException.class, () -> pair.invoke((Object[]) null)).getCause().getClass());
+    }
+
+    @Test
     void fluentFieldsPreserveAllPrimitiveTypesAndReferenceIdentity() {
         var instance = Reflect.on(new Calls(0));
         Object[] values = {true, (byte) 12, (short) 1000, 'z', 1234, 2345L, 12.5f, 123.25d};
