@@ -70,6 +70,7 @@ public class ReflectionBenchmark {
 
     private Sample target;
     private int input;
+    private Object[] arguments;
     private Field jdkField;
     private Method jdkAdd;
     private Method jdkTag;
@@ -86,6 +87,7 @@ public class ReflectionBenchmark {
         // Use mutable state outside the Integer cache, not compile-time constants.
         target = new Sample(1024);
         input = 513;
+        arguments = new Object[]{input};
         jdkField = Sample.class.getDeclaredField("value");
         jdkAdd = Sample.class.getDeclaredMethod("add", int.class);
         jdkTag = Sample.class.getDeclaredMethod("tag");
@@ -151,6 +153,16 @@ public class ReflectionBenchmark {
     }
 
     @Benchmark
+    public int invokeArrayJdk() throws ReflectiveOperationException {
+        return (int) jdkAdd.invoke(target, arguments);
+    }
+
+    @Benchmark
+    public int invokeArrayReflect() {
+        return add.invoke(arguments).getValue();
+    }
+
+    @Benchmark
     public Object noArgsDirect() {
         return target.tag();
     }
@@ -193,6 +205,16 @@ public class ReflectionBenchmark {
     @Benchmark
     public Sample constructReflect() {
         return constructor.invoke(input).getValue();
+    }
+
+    @Benchmark
+    public Sample constructArrayJdk() throws ReflectiveOperationException {
+        return jdkConstructor.newInstance(arguments);
+    }
+
+    @Benchmark
+    public Sample constructArrayReflect() {
+        return constructor.invoke(arguments).getValue();
     }
 
     @Benchmark

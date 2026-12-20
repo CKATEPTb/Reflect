@@ -181,6 +181,9 @@ class ReflectTest {
         var cause = new Exception("expected");
         assertSame(cause, assertThrows(RuntimeException.class, () -> constructor.invoke(cause)).getCause());
         assertSame(cause, assertThrows(RuntimeException.class, () -> method.invoke(cause)).getCause());
+        Object[] args = {cause};
+        assertSame(cause, assertThrows(RuntimeException.class, () -> constructor.invoke(args)).getCause());
+        assertSame(cause, assertThrows(RuntimeException.class, () -> method.invoke(args)).getCause());
     }
 
     @Test
@@ -254,6 +257,25 @@ class ReflectTest {
         assertEquals(2054L, pair.invoke(2, 4L).getValue());
         assertEquals(2056L, pair.invoke(new Object[]{3L, 5L}).getValue());
         assertEquals(5L, constructor.invoke(new Object[]{5}).getValue().value);
+    }
+
+    @Test
+    void argumentArraysRespectArityAndAreReadOnEveryCall() {
+        var sample = Reflect.on(new Sample(41));
+        var read = sample.getMethodWithNameAndParameters("value");
+        var add = sample.getMethodWithNameAndParameters("value", int.class);
+        assertEquals(41, read.invoke(new Object[0]).getValue());
+        assertEquals(41, read.invoke((Object[]) null).getValue());
+        Object[] args = {1};
+        assertEquals(42, add.invoke(args).getValue());
+        args[0] = (short) 2;
+        assertEquals(43, add.invoke(args).getValue());
+        assertEquals(IllegalArgumentException.class,
+                assertThrows(RuntimeException.class, () -> read.invoke(args)).getCause().getClass());
+        assertEquals(IllegalArgumentException.class,
+                assertThrows(RuntimeException.class, () -> add.invoke(new Object[0])).getCause().getClass());
+        assertEquals(NullPointerException.class,
+                assertThrows(RuntimeException.class, () -> add.invoke((Object[]) null)).getCause().getClass());
     }
 
     @Test
