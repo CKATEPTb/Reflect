@@ -1,6 +1,7 @@
 package dev.ckateptb.reflection.type;
 
 
+import dev.ckateptb.reflection.Reflect;
 import dev.ckateptb.reflection.constructor.IReflectConstructor;
 import dev.ckateptb.reflection.field.ContextField;
 import dev.ckateptb.reflection.field.IReflectField;
@@ -11,6 +12,7 @@ import lombok.RequiredArgsConstructor;
 
 import java.lang.annotation.Annotation;
 import java.util.Collection;
+import java.util.Optional;
 import java.util.function.Predicate;
 import java.util.stream.Collectors;
 
@@ -27,7 +29,7 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class ContextClass<T> implements IReflectClass<T> {
     /**
-     * Underlying class reflector to delegate introspection logic.
+     * An explicit type from setValue(), or null to infer the runtime type on demand.
      */
     private final ReflectClass<T> delegate;
     /**
@@ -40,8 +42,13 @@ public class ContextClass<T> implements IReflectClass<T> {
      * {@inheritDoc}
      */
     @Override
+    @SuppressWarnings("unchecked")
     public Class<T> getType() {
-        return this.delegate.getType();
+        return this.delegate == null ? (Class<T>) this.value.getClass() : this.delegate.getType();
+    }
+
+    private IReflectClass<T> metadata() {
+        return this.delegate == null ? Reflect.on(this.getType()) : this.delegate;
     }
 
     /**
@@ -51,10 +58,22 @@ public class ContextClass<T> implements IReflectClass<T> {
      * </p>
      */
     @Override
-    public synchronized Collection<IReflectField<?>> getFieldsByFilter(Predicate<IReflectField<?>> filter) {
-        return this.delegate.getFieldsByFilter(filter).stream()
-                .map(field -> new ContextField<>(field.getRaw(), this))
+    public Collection<IReflectField<?>> getFieldsByFilter(Predicate<IReflectField<?>> filter) {
+        return this.metadata().getFields().stream().filter(filter)
+                .map(field -> ContextField.bind(field, this))
                 .collect(Collectors.toUnmodifiableList());
+    }
+
+    @Override
+    public <R> Optional<IReflectField<R>> findFieldWithName(String name) {
+        if (getClass() != ContextClass.class) return IReflectClass.super.findFieldWithName(name);
+        return this.metadata().<R>findFieldWithName(name).map(field -> ContextField.bind(field, this));
+    }
+
+    @Override
+    public <R> IReflectField<R> getFieldWithName(String name) {
+        if (getClass() != ContextClass.class) return IReflectClass.super.getFieldWithName(name);
+        return ContextField.bind(this.metadata().getFieldWithName(name), this);
     }
 
     /**
@@ -65,9 +84,33 @@ public class ContextClass<T> implements IReflectClass<T> {
      */
     @Override
     public Collection<IReflectMethod<?>> getMethodsByFilter(Predicate<IReflectMethod<?>> filter) {
-        return this.delegate.getMethodsByFilter(filter).stream()
-                .map(method -> new ContextMethod<>(method.getRaw(), this))
+        return this.metadata().getMethods().stream().filter(filter)
+                .map(method -> ContextMethod.bind(method, this))
                 .collect(Collectors.toUnmodifiableList());
+    }
+
+    @Override
+    public Optional<IReflectMethod<?>> findMethodWithNameAndParameters(String name, Class<?>... params) {
+        if (getClass() != ContextClass.class) return IReflectClass.super.findMethodWithNameAndParameters(name, params);
+        return this.metadata().findMethodWithNameAndParameters(name, params).map(method -> ContextMethod.bind(method, this));
+    }
+
+    @Override
+    public IReflectMethod<?> getMethodWithNameAndParameters(String name) {
+        if (getClass() != ContextClass.class) return IReflectClass.super.getMethodWithNameAndParameters(name);
+        return ContextMethod.bind(this.metadata().getMethodWithNameAndParameters(name), this);
+    }
+
+    @Override
+    public IReflectMethod<?> getMethodWithNameAndParameters(String name, Class<?> parameter) {
+        if (getClass() != ContextClass.class) return IReflectClass.super.getMethodWithNameAndParameters(name, parameter);
+        return ContextMethod.bind(this.metadata().getMethodWithNameAndParameters(name, parameter), this);
+    }
+
+    @Override
+    public IReflectMethod<?> getMethodWithNameAndParameters(String name, Class<?>... params) {
+        if (getClass() != ContextClass.class) return IReflectClass.super.getMethodWithNameAndParameters(name, params);
+        return ContextMethod.bind(this.metadata().getMethodWithNameAndParameters(name, params), this);
     }
 
     /**
@@ -78,7 +121,25 @@ public class ContextClass<T> implements IReflectClass<T> {
      */
     @Override
     public Collection<IReflectConstructor<T>> getConstructorsByFilter(Predicate<IReflectConstructor<T>> filter) {
-        return this.delegate.getConstructorsByFilter(filter);
+        return this.metadata().getConstructorsByFilter(filter);
+    }
+
+    @Override
+    public Collection<IReflectConstructor<T>> getConstructors() {
+        if (getClass() != ContextClass.class) return IReflectClass.super.getConstructors();
+        return this.metadata().getConstructors();
+    }
+
+    @Override
+    public IReflectConstructor<T> getConstructorWithParameters(Class<?> parameter) {
+        if (getClass() != ContextClass.class) return IReflectClass.super.getConstructorWithParameters(parameter);
+        return this.metadata().getConstructorWithParameters(parameter);
+    }
+
+    @Override
+    public Optional<IReflectConstructor<T>> findConstructorWithParameters(Class<?>... params) {
+        if (getClass() != ContextClass.class) return IReflectClass.super.findConstructorWithParameters(params);
+        return this.metadata().findConstructorWithParameters(params);
     }
 
     /**
@@ -89,7 +150,7 @@ public class ContextClass<T> implements IReflectClass<T> {
      */
     @Override
     public IReflectClass<T> setValue(T instance) {
-        return this.delegate.setValue(instance);
+        return this.metadata().setValue(instance);
     }
 
     /**
@@ -97,7 +158,7 @@ public class ContextClass<T> implements IReflectClass<T> {
      */
     @Override
     public int getModifiers() {
-        return this.delegate.getModifiers();
+        return this.metadata().getModifiers();
     }
 
     /**
@@ -105,7 +166,7 @@ public class ContextClass<T> implements IReflectClass<T> {
      */
     @Override
     public boolean isAnnotationPresent(Class<? extends Annotation> annotation) {
-        return this.delegate.isAnnotationPresent(annotation);
+        return this.metadata().isAnnotationPresent(annotation);
     }
 
     /**
@@ -113,7 +174,7 @@ public class ContextClass<T> implements IReflectClass<T> {
      */
     @Override
     public <A extends Annotation> A getAnnotation(Class<A> annotation) {
-        return this.delegate.getAnnotation(annotation);
+        return this.metadata().getAnnotation(annotation);
     }
 
     /**
@@ -123,7 +184,7 @@ public class ContextClass<T> implements IReflectClass<T> {
      */
     @Override
     public String getName() {
-        return this.delegate.getName();
+        return this.metadata().getName();
     }
 
     /**
@@ -139,6 +200,6 @@ public class ContextClass<T> implements IReflectClass<T> {
      */
     @Override
     public String getSimpleName() {
-        return this.delegate.getSimpleName();
+        return this.metadata().getSimpleName();
     }
 }
