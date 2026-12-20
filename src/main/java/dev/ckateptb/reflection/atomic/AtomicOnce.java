@@ -47,6 +47,9 @@ public final class AtomicOnce<T> {
      * A thread-safe way to compute and cache the result of a supplier.
      */
     private final AtomicReference<FutureTask<T>> ref = new AtomicReference<>();
+    // A cached null is also a completed computation. Failures still propagate via FutureTask.
+    private static final Object UNINITIALIZED = new Object();
+    private volatile Object value = UNINITIALIZED;
 
     /**
      * Returns the cached result or computes it if not already done.
@@ -54,8 +57,14 @@ public final class AtomicOnce<T> {
      * @param sup the supplier to compute the value with
      * @return the computed result
      */
-    @SneakyThrows
+    @SuppressWarnings("unchecked")
     public T getOrCompute(Supplier<? extends T> sup) {
+        Object cached = this.value;
+        return cached == UNINITIALIZED ? this.compute(sup) : (T) cached;
+    }
+
+    @SneakyThrows
+    private T compute(Supplier<? extends T> sup) {
         FutureTask<T> future = this.ref.get();
         if (future == null) {
             FutureTask<T> created = new FutureTask<>(sup::get);
@@ -66,7 +75,9 @@ public final class AtomicOnce<T> {
                 future = this.ref.get();
             }
         }
-        return future.get();
+        T result = future.get();
+        this.value = result;
+        return result;
     }
 }
 
