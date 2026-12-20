@@ -45,28 +45,37 @@ Average time per operation in nanoseconds (ns/op). **Lower is better.**
 
 | Operation | Direct Java | Java reflection | Reflect |
 |---|---:|---:|---:|
-| Read `int` field | 1.14 | 2.24 | 2.25 |
-| Write `int` field | 0.42 | 1.76 | 1.78 |
-| Invoke `int add(int)` | 1.27 | 5.91 | 3.73 |
-| Invoke no-argument method | 1.29 | 2.77 | 2.18 |
-| Invoke static method | 1.14 | 2.61 | 2.10 |
-| Construct instance | 2.97 | 6.23 | 4.21 |
-| Lookup + read `int` field | — | 9.28 | 8.79 |
-| Lookup + invoke `int add(int)` | — | 22.51 | 11.30 |
+| Read `int` field | 1.17 | 2.46 | 2.60 |
+| Write `int` field | 0.41 | 1.59 | 1.61 |
+| Invoke `int add(int)` | 1.25 | 5.71 | 3.35 |
+| Invoke `int add(int)` with existing `Object[]` | 1.54 | 2.80 | 2.72 |
+| Invoke no-argument method | 1.17 | 2.61 | 2.07 |
+| Invoke static method | 1.25 | 2.91 | 1.50 |
+| Construct instance | 3.44 | 7.26 | 4.60 |
+| Construct instance with existing `Object[]` | 3.06 | 3.95 | 3.72 |
+| Lookup + read `int` field | — | 9.40 | 8.61 |
+| Lookup + write `int` field | — | 8.99 | 7.91 |
+| Lookup + invoke `int add(int)` | — | 22.31 | 11.13 |
+| Lookup + invoke no-argument method | — | 18.68 | 8.84 |
+| Lookup + construct instance | — | 17.00 | 6.52 |
 
 ### Java 25
 
 | Operation | Direct Java | Java reflection | Reflect |
 |---|---:|---:|---:|
-| Read `int` field | 0.39 | 2.85 | 0.87 |
-| Write `int` field | 0.45 | 2.80 | 1.01 |
-| Invoke `int add(int)` | 0.42 | 4.15 | 1.83 |
-| Invoke no-argument method | 0.37 | 3.37 | 1.31 |
-| Invoke static method | 0.32 | 2.75 | 1.50 |
-| Construct instance | 1.91 | 3.93 | 2.20 |
-| Lookup + read `int` field | — | 10.77 | 4.47 |
-| Lookup + invoke `int add(int)` | — | 15.74 | 6.19 |
-
+| Read `int` field | 0.39 | 2.88 | 0.87 |
+| Write `int` field | 0.42 | 2.57 | 0.94 |
+| Invoke `int add(int)` | 0.41 | 4.12 | 1.53 |
+| Invoke `int add(int)` with existing `Object[]` | 0.78 | 4.36 | 1.35 |
+| Invoke no-argument method | 0.38 | 3.34 | 1.02 |
+| Invoke static method | 0.31 | 2.51 | 0.76 |
+| Construct instance | 2.08 | 4.80 | 2.49 |
+| Construct instance with existing `Object[]` | 1.98 | 3.43 | 2.48 |
+| Lookup + read `int` field | — | 12.94 | 4.79 |
+| Lookup + write `int` field | — | 11.48 | 4.76 |
+| Lookup + invoke `int add(int)` | — | 18.96 | 6.82 |
+| Lookup + invoke no-argument method | — | 17.37 | 6.02 |
+| Lookup + construct instance | — | 14.73 | 4.62 |
 
 ## 📦 Installation
 
