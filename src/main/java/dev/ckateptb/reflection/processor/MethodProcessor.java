@@ -30,6 +30,7 @@ public class MethodProcessor<T> {
         this.invoke = invoke;
     }
 
+
     /**
      * Links a fixed-arity method or constructor, adapting its signature only once.
      * @param owner the declaring class
@@ -41,12 +42,12 @@ public class MethodProcessor<T> {
     public static <T> MethodProcessor<T> link(Class<?> owner, MethodHandle handle, boolean hasReceiver) {
         MethodHandle fixed = handle.asFixedArity();
         int count = fixed.type().parameterCount() - (hasReceiver ? 1 : 0);
+        if (count >= 0 && count <= 2) return new Fixed<>(count, fixed, hasReceiver, owner);
+
         MethodHandle spread = fixed.asSpreader(Object[].class, count);
         if (!hasReceiver) spread = MethodHandles.dropArguments(spread, 0, Object.class);
         MethodHandle arrayCall = spread.asType(MethodType.methodType(Object.class, Object.class, Object[].class));
-        if (count > 2) return new MethodProcessor<>((target, args) -> call(arrayCall, target, args));
-
-        return new Fixed<>(arrayCall, fixed, hasReceiver, owner);
+        return new MethodProcessor<>((target, args) -> call(arrayCall, target, args));
     }
 
     @SuppressWarnings("unchecked")
@@ -105,16 +106,17 @@ public class MethodProcessor<T> {
             }
         };
 
+        private final int arity;
         private final MethodHandle direct;
         private final Function<Object, T> zero;
         private final BiFunction<Object, Object, T> one;
         private final Class<?> boxedArgument;
 
-        Fixed(MethodHandle arrayCall, MethodHandle handle, boolean hasReceiver, Class<?> owner) {
-            super((target, args) -> call(arrayCall, target, args));
+        Fixed(int arity, MethodHandle handle, boolean hasReceiver, Class<?> owner) {
+            super(null); // Fixed implements all invocation paths without a BiFunction for arrays.
+            this.arity = arity;
             MethodHandle withTarget = hasReceiver ? handle : MethodHandles.dropArguments(handle, 0, Object.class);
             this.direct = withTarget.asType(withTarget.type().generic());
-            int arity = withTarget.type().parameterCount() - 1;
             Object lambda = arity <= 1 ? linkLambda(owner, handle) : null;
             this.zero = lambda == null || arity != 0 ? null : hasReceiver
                     ? (Function<Object, T>) lambda : ignored -> ((Supplier<T>) lambda).get();
@@ -158,6 +160,21 @@ public class MethodProcessor<T> {
                 if (e instanceof Error) throw (Error) e;
                 throw new IllegalStateException(e);
             }
+        }
+
+        @Override
+        public T invoke(Object target, Object... args) {
+            // Preserve asSpreader's null and length checks, including the wrapped cause.
+            if (args == null) {
+                if (arity == 0) return invokeZero(target);
+                throw new RuntimeException(new NullPointerException("null array reference"));
+            }
+            if (args.length != arity) {
+                throw new RuntimeException(new IllegalArgumentException("array is not of length " + arity));
+            }
+            if (arity == 0) return invokeZero(target);
+            if (arity == 1) return invokeOne(target, args[0]);
+            return invokeTwo(target, args[0], args[1]);
         }
 
         @Override
