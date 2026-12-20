@@ -2,6 +2,8 @@ package dev.ckateptb.reflection.field;
 
 import dev.ckateptb.reflection.type.IReflectClass;
 
+import java.lang.invoke.MethodHandles;
+import java.lang.invoke.VarHandle;
 import java.lang.reflect.Field;
 import java.util.function.Function;
 
@@ -18,6 +20,24 @@ public interface IReflectField<T> extends IReflectClass<T> {
      * @return the raw Field object
      */
     Field getRaw();
+
+    /**
+     * Resolves the raw field for typed access without boxing. Resolve once and reuse
+     * the handle. Instance fields take an explicit receiver even for bound reflectors;
+     * static fields take none. Choose the access mode appropriate for the field.
+     *
+     * @return the unbound variable handle
+     * @throws IllegalAccessException if the field is not accessible to Reflect
+     */
+    default VarHandle unreflect() throws IllegalAccessException {
+        Field field = this.getRaw();
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        try {
+            return lookup.unreflectVarHandle(field);
+        } catch (IllegalAccessException e) {
+            return MethodHandles.privateLookupIn(field.getDeclaringClass(), lookup).unreflectVarHandle(field);
+        }
+    }
 
     /**
      * {@inheritDoc}

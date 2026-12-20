@@ -1,5 +1,6 @@
 package dev.ckateptb.reflection.field;
 
+import dev.ckateptb.reflection.type.ContextClass;
 import dev.ckateptb.reflection.type.IReflectClass;
 
 import java.lang.reflect.Field;
@@ -19,6 +20,7 @@ public class ContextField<T> extends ReflectField<T> {
      * Reflective handle of the owning class, bound to a specific instance.
      */
     private final IReflectClass<?> owner;
+    private final Object receiver;
 
     /**
      * Constructs a new ContextField with the given raw field and owning context.
@@ -30,6 +32,33 @@ public class ContextField<T> extends ReflectField<T> {
     public ContextField(Field raw, IReflectClass<?> owner) {
         super(raw);
         this.owner = owner;
+        this.receiver = null;
+    }
+
+    private ContextField(ReflectField<T> field, IReflectClass<?> owner) {
+        super(field);
+        this.owner = owner;
+        this.receiver = owner != null && owner.getClass() == ContextClass.class && !this.isStatic()
+                ? owner.getValue() : null;
+    }
+
+    @Override
+    Object receiver() {
+        // Custom owner implementations may supply a different receiver on each call.
+        return receiver != null ? receiver : super.receiver();
+    }
+
+    /**
+     * Binds an existing field, reusing its receiver-independent access processor.
+     *
+     * @param <T> the field value type
+     * @param field the field to bind
+     * @param owner the context supplying the receiver
+     * @return the bound field
+     */
+    public static <T> ContextField<T> bind(IReflectField<T> field, IReflectClass<?> owner) {
+        ReflectField<T> base = field instanceof ReflectField<?> ? (ReflectField<T>) field : new ReflectField<>(field.getRaw());
+        return new ContextField<>(base, owner);
     }
 
     /**
