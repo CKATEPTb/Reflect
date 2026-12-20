@@ -1,6 +1,6 @@
 var javaVersion = 11;
 group = "dev.ckateptb.commons"
-version = "3.4.0"
+version = "3.5.0"
 
 plugins {
     id("java-library")
