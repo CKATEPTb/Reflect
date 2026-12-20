@@ -1,6 +1,7 @@
 package dev.ckateptb.reflection;
 
 import dev.ckateptb.reflection.file.ReflectFile;
+import dev.ckateptb.reflection.type.ContextClass;
 import dev.ckateptb.reflection.type.IReflectClass;
 import dev.ckateptb.reflection.type.ReflectClass;
 import lombok.Getter;
@@ -120,7 +121,6 @@ public class Reflect {
      */
     @SuppressWarnings("unchecked")
     public static <T> IReflectClass<T> on(T object) {
-        if (object == null) return null;
-        return Reflect.on((Class<T>) object.getClass()).setValue(object);
+        return object == null ? null : new ContextClass<>((ReflectClass<T>) classes.get(object.getClass()), object);
     }
 }

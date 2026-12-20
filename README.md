@@ -29,13 +29,53 @@ A lightweight Java threadsafe reflection utility library providing a fluent, cac
 
 * Type-Safe Wrappers: Reflective handles provide compile-time safety and automatic generic casting.
 
-* High Performance: Internal caching of reflection metadata and use of MethodHandle/VarHandle optimizations.
+* High Performance: Indexed member lookup and automatically linked field, method and constructor accessors.
 
-* Thread-Safe: Fully synchronized and safe for concurrent use in multithreaded environments.
+* Thread-Safe Metadata: Concurrent lookups reuse immutable snapshots. Access to mutable target objects still follows Java's usual synchronization rules.
 
 * Annotation & Modifier Queries: Simplified APIs to check annotations and modifiers on members.
 
 * Functional Utilities: map, flatMap, and peek for functional-style reflection flows.
+
+## ⚡ Performance
+
+Average time per operation in nanoseconds (ns/op). **Lower is better.**
+
+### Java 11
+
+| Operation | Direct Java | Java reflection | Reflect |
+|---|---:|---:|---:|
+| Read `int` field | 1.17 | 2.46 | 2.60 |
+| Write `int` field | 0.41 | 1.59 | 1.61 |
+| Invoke `int add(int)` | 1.25 | 5.71 | 3.35 |
+| Invoke `int add(int)` with existing `Object[]` | 1.54 | 2.80 | 2.72 |
+| Invoke no-argument method | 1.17 | 2.61 | 2.07 |
+| Invoke static method | 1.25 | 2.91 | 1.50 |
+| Construct instance | 3.44 | 7.26 | 4.60 |
+| Construct instance with existing `Object[]` | 3.06 | 3.95 | 3.72 |
+| Lookup + read `int` field | — | 9.40 | 8.61 |
+| Lookup + write `int` field | — | 8.99 | 7.91 |
+| Lookup + invoke `int add(int)` | — | 22.31 | 11.13 |
+| Lookup + invoke no-argument method | — | 18.68 | 8.84 |
+| Lookup + construct instance | — | 17.00 | 6.52 |
+
+### Java 25
+
+| Operation | Direct Java | Java reflection | Reflect |
+|---|---:|---:|---:|
+| Read `int` field | 0.39 | 2.88 | 0.87 |
+| Write `int` field | 0.42 | 2.57 | 0.94 |
+| Invoke `int add(int)` | 0.41 | 4.12 | 1.53 |
+| Invoke `int add(int)` with existing `Object[]` | 0.78 | 4.36 | 1.35 |
+| Invoke no-argument method | 0.38 | 3.34 | 1.02 |
+| Invoke static method | 0.31 | 2.51 | 0.76 |
+| Construct instance | 2.08 | 4.80 | 2.49 |
+| Construct instance with existing `Object[]` | 1.98 | 3.43 | 2.48 |
+| Lookup + read `int` field | — | 12.94 | 4.79 |
+| Lookup + write `int` field | — | 11.48 | 4.76 |
+| Lookup + invoke `int add(int)` | — | 18.96 | 6.82 |
+| Lookup + invoke no-argument method | — | 17.37 | 6.02 |
+| Lookup + construct instance | — | 14.73 | 4.62 |
 
 ## 📦 Installation
 
@@ -176,12 +216,12 @@ Getting and Setting Values
 
 ```java
 public void example() {
-    // Update an instance field value
+    // Update a mutable instance field
     Reflect.on(existing)
-        .getFieldWithName("name")
-        .setValue("Bob")                     // set field to "Bob"
-        .updateValue(old -> old + " Smith") // append suffix
-        .getValue();                          // read back: "Bob Smith"
+        .<Integer>getFieldWithName("age")
+        .setValue(30)
+        .updateValue(old -> old + 1)
+        .getValue(); // 31
 }
 ```
 
@@ -228,6 +268,32 @@ public void example() {
             .getValue();             // unwrap: "Hello, World! I'm Alice"
 }
 ```
+
+### Performance-sensitive code
+
+`getValue()`, `setValue()` and `invoke()` automatically link and reuse accessors. No manual
+handle setup, explicit receiver or extra execution step is required.
+
+```java
+int age = Reflect.on(existing).<Integer>getFieldWithName("age").getValue();
+String message = Reflect.on(existing)
+        .getMethodWithNameAndParameters("greet", String.class)
+        .invoke("World").<String>cast().getValue();
+```
+
+In a loop on the same instance, keep the bound member to skip the name lookup as well:
+
+```java
+var age = Reflect.on(existing).<Integer>getFieldWithName("age");
+var greet = Reflect.on(existing).getMethodWithNameAndParameters("greet", String.class).cast(String.class);
+age.setValue(age.getValue() + 1);
+String message = greet.invoke("World").getValue();
+```
+
+Reflect shares accessors, not receivers. A bound member retains its instance for as long
+as you keep it. Recompile callers to pick up the fixed-arity `invoke` overloads for zero,
+one and two arguments. Existing compiled calls and explicit `Object[]` arguments still work.
+Module access rules apply.
 
 ### 🤝 Fluent Utilities
 

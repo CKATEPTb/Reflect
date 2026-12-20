@@ -5,14 +5,14 @@ import dev.ckateptb.reflection.atomic.AtomicOnce;
 import dev.ckateptb.reflection.field.IReflectField;
 import dev.ckateptb.reflection.method.IReflectMethod;
 import dev.ckateptb.reflection.parameter.ReflectParameter;
-import dev.ckateptb.reflection.processor.ConstructorProcessor;
+import dev.ckateptb.reflection.processor.MethodProcessor;
 import dev.ckateptb.reflection.type.IReflectClass;
 import lombok.Getter;
 
 import java.lang.annotation.Annotation;
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
-import java.lang.invoke.MethodType;
+
 import java.lang.reflect.Constructor;
 import java.util.Arrays;
 import java.util.Collection;
@@ -25,11 +25,12 @@ import java.util.stream.Collectors;
  * and return-type handling for creating new instances.
  *
  * <p>Delegates class-level introspection to an underlying {@link IReflectClass}
- * for metadata queries, and uses a cached {@link ConstructorProcessor} to invoke the constructor.</p>
+ * for metadata queries, and uses the same fixed-arity adapters as methods.</p>
  *
  * @param <T> the type constructed by this constructor
  */
 public class ReflectConstructor<T> implements IReflectConstructor<T> {
+    static final Object[] EMPTY_ARGUMENTS = new Object[0];
     /**
      * The underlying raw {@link Constructor} instance.
      */
@@ -41,13 +42,15 @@ public class ReflectConstructor<T> implements IReflectConstructor<T> {
     private final IReflectClass<T> type;
 
     /**
-     * Lazy, thread-safe holder for the {@link ConstructorProcessor}.
+     * Lazy, thread-safe holder for the constructor's invocation adapter.
      * <p>
      * The first caller computes and installs the processor once; concurrent callers
      * wait for completion and reuse the same instance. Computation runs synchronously
      * in the winning thread (no background threads).
      */
-    private final AtomicOnce<ConstructorProcessor<T>> processor = new AtomicOnce<>();
+    private final AtomicOnce<MethodProcessor<T>> processor = new AtomicOnce<>();
+    // Keep the initialized adapter directly on the member, as in ReflectMethod.
+    private volatile MethodProcessor<T> linked;
 
     /**
      * Constructs a new ReflectConstructor wrapper for the given raw constructor.
@@ -94,39 +97,68 @@ public class ReflectConstructor<T> implements IReflectConstructor<T> {
         return this.type.getType();
     }
 
-    /**
-     * {@inheritDoc}
-     */
+    private MethodProcessor<T> invoker() {
+        MethodProcessor<T> current = this.linked;
+        if (current != null) return current;
+        current = this.processor.getOrCompute(this::createProcessor);
+        this.linked = current;
+        return current;
+    }
+
     @Override
-    @SuppressWarnings("unchecked")
+    public IReflectClass<T> invoke() {
+        if (getClass() != ReflectConstructor.class) return IReflectConstructor.super.invoke();
+        return this.type.setValue(this.invoker().invokeZero(null));
+    }
+
+    @Override
+    public IReflectClass<T> invoke(Object argument) {
+        if (getClass() != ReflectConstructor.class) return IReflectConstructor.super.invoke(argument);
+        return this.type.setValue(this.invoker().invokeOne(null, argument));
+    }
+
+    @Override
+    public IReflectClass<T> invoke(Object first, Object second) {
+        if (getClass() != ReflectConstructor.class) return IReflectConstructor.super.invoke(first, second);
+        return this.type.setValue(this.invoker().invokeTwo(null, first, second));
+    }
+
+    @Override
     public IReflectClass<T> invoke(Object... args) {
-        return Reflect.on(this.processor.getOrCompute(() -> {
-            this.raw.trySetAccessible();
+        return this.type.setValue(this.invoker().invoke(null, args));
+    }
+
+    @SuppressWarnings("unchecked")
+    private MethodProcessor<T> createProcessor() {
+        this.raw.trySetAccessible();
+        Class<?> owner = this.raw.getDeclaringClass();
+        Module caller = ReflectConstructor.class.getModule();
+        if (!caller.canRead(owner.getModule()) || !owner.getModule().isOpen(owner.getPackageName(), caller)) {
+            return this.reflectiveProcessor();
+        }
+        try {
+            MethodHandle handle = MethodHandles.lookup().unreflectConstructor(this.raw);
+            if (!handle.isVarargsCollector()) return MethodProcessor.link(owner, handle, false);
+            return new MethodProcessor<>((ignored, params) -> {
+                try {
+                    return (T) handle.invokeWithArguments(params);
+                } catch (Throwable e) {
+                    throw new RuntimeException(e);
+                }
+            });
+        } catch (IllegalAccessException e) {
+            return this.reflectiveProcessor();
+        }
+    }
+
+    private MethodProcessor<T> reflectiveProcessor() {
+        return new MethodProcessor<>((ignored, params) -> {
             try {
-                MethodHandle handle = MethodHandles.privateLookupIn(this.raw.getDeclaringClass(), MethodHandles.lookup())
-                        .findConstructor(
-                                this.raw.getDeclaringClass(),
-                                MethodType.methodType(void.class, this.raw.getParameterTypes())
-                        );
-                return new ConstructorProcessor<>((params) -> {
-                    try {
-                        return (T) handle.invokeWithArguments(params);
-                    } catch (Throwable e) {
-                        throw new RuntimeException(e);
-                    }
-                }
-                );
-            } catch (IllegalAccessException | NoSuchMethodException e) {
-                return new ConstructorProcessor<>((params) -> {
-                    try {
-                        return this.raw.newInstance(params);
-                    } catch (Exception ex) {
-                        throw new RuntimeException(ex);
-                    }
-                }
-                );
+                return this.raw.newInstance(params);
+            } catch (Exception ex) {
+                throw new RuntimeException(ex);
             }
-        }).invoke(args));
+        });
     }
 
     /**

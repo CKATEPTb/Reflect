@@ -3,6 +3,8 @@ package dev.ckateptb.reflection.method;
 import dev.ckateptb.reflection.parameter.ReflectParameter;
 import dev.ckateptb.reflection.type.IReflectClass;
 
+import java.lang.invoke.MethodHandle;
+import java.lang.invoke.MethodHandles;
 import java.lang.reflect.Method;
 import java.util.Collection;
 import java.util.Optional;
@@ -23,11 +25,57 @@ public interface IReflectMethod<T> extends IReflectClass<T> {
     Method getRaw();
 
     /**
+     * Resolves the raw method for typed calls without boxing or an argument array.
+     * Resolve once and reuse the handle. For instance methods the first argument is
+     * the receiver, even when this reflector is bound to an instance.
+     *
+     * @return the unbound method handle with the original Java signature
+     * @throws IllegalAccessException if the method is not accessible to Reflect
+     */
+    default MethodHandle unreflect() throws IllegalAccessException {
+        Method method = this.getRaw();
+        MethodHandles.Lookup lookup = MethodHandles.lookup();
+        try {
+            return lookup.unreflect(method);
+        } catch (IllegalAccessException e) {
+            return MethodHandles.privateLookupIn(method.getDeclaringClass(), lookup).unreflect(method);
+        }
+    }
+
+    /**
      * Gets the name of the method as declared.
      *
      * @return the method name
      */
     String getName();
+
+    /**
+     * Invokes this method without allocating a varargs array at the call site.
+     *
+     * @return the wrapped result, or {@code null} for a null or void result
+     */
+    default IReflectClass<T> invoke() {
+        return this.invoke(ReflectMethod.EMPTY_ARGUMENTS);
+    }
+
+    /**
+     * Invokes this method with one argument.
+     * @param argument the argument
+     * @return the wrapped result, or {@code null} for a null or void result
+     */
+    default IReflectClass<T> invoke(Object argument) {
+        return this.invoke(new Object[]{argument});
+    }
+
+    /**
+     * Invokes this method with two arguments.
+     * @param first the first argument
+     * @param second the second argument
+     * @return the wrapped result, or {@code null} for a null or void result
+     */
+    default IReflectClass<T> invoke(Object first, Object second) {
+        return this.invoke(new Object[]{first, second});
+    }
 
     /**
      * Invokes this method on a bound instance or statically if applicable,
