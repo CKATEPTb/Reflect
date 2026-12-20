@@ -50,6 +50,8 @@ public class ReflectMethod<T> implements IReflectMethod<T> {
      * </p>
      */
     private final AtomicOnce<MethodProcessor<T>> processor;
+    // Bindings share initialization but reused members need only one pointer load.
+    private volatile MethodProcessor<T> linked;
 
     /**
      * Constructs a new ReflectMethod for the specified raw method.
@@ -87,8 +89,12 @@ public class ReflectMethod<T> implements IReflectMethod<T> {
     }
 
     private MethodProcessor<T> invoker() {
+        MethodProcessor<T> current = this.linked;
+        if (current != null) return current;
         Method method = this.raw;
-        return this.processor.getOrCompute(() -> createProcessor(method));
+        current = this.processor.getOrCompute(() -> createProcessor(method));
+        this.linked = current;
+        return current;
     }
 
     Object receiver() {

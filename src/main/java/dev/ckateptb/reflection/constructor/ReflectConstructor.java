@@ -49,6 +49,8 @@ public class ReflectConstructor<T> implements IReflectConstructor<T> {
      * in the winning thread (no background threads).
      */
     private final AtomicOnce<MethodProcessor<T>> processor = new AtomicOnce<>();
+    // Keep the initialized adapter directly on the member, as in ReflectMethod.
+    private volatile MethodProcessor<T> linked;
 
     /**
      * Constructs a new ReflectConstructor wrapper for the given raw constructor.
@@ -96,7 +98,11 @@ public class ReflectConstructor<T> implements IReflectConstructor<T> {
     }
 
     private MethodProcessor<T> invoker() {
-        return this.processor.getOrCompute(this::createProcessor);
+        MethodProcessor<T> current = this.linked;
+        if (current != null) return current;
+        current = this.processor.getOrCompute(this::createProcessor);
+        this.linked = current;
+        return current;
     }
 
     @Override
