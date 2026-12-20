@@ -1,17 +1,18 @@
 package dev.ckateptb.reflection.processor;
 
-import dev.ckateptb.reflection.atomic.AtomicOnce;
+
 import lombok.SneakyThrows;
 
 import java.lang.invoke.MethodHandle;
 import java.lang.invoke.MethodHandles;
 import java.lang.invoke.MethodType;
+
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiConsumer;
 import java.util.function.Function;
-import java.util.function.Supplier;
+
 
 /**
  * Receiver-independent field access. The getter and setter may be specialized after
@@ -40,46 +41,79 @@ public class FieldProcessor<T> {
      * @param field the field to access
      */
     public FieldProcessor(Field field) {
-        AtomicOnce<FieldProcessor<T>> initial = new AtomicOnce<>();
-        Supplier<FieldProcessor<T>> linker = () -> link(field);
-        // Keep the temporary adapters out of the hot get/set call sites' type profiles.
-        this.getter = target -> initial.getOrCompute(linker).getter.apply(target);
-        this.setter = (target, value) -> initial.getOrCompute(linker).setter.accept(target, value);
+        Warmup warmup = new Warmup(field);
+        this.getter = warmup;
+        this.setter = warmup.readOnly ? readOnly(field) : warmup;
     }
 
-    private FieldProcessor<T> link(Field field) {
-        boolean accessible = field.trySetAccessible();
-        boolean isStatic = Modifier.isStatic(field.getModifiers());
-        boolean readOnly = Modifier.isFinal(field.getModifiers());
-        try {
-            // A static VarHandle can run <clinit> before the processor is published and
-            // deadlock if the initializer accesses this same field through Reflect.
-            MethodHandles.Lookup lookup = MethodHandles.lookup();
-            MethodHandle read = lookup.unreflectGetter(field);
-            MethodHandle write = readOnly ? null : lookup.unreflectSetter(field);
-            if (isStatic) {
-                read = MethodHandles.dropArguments(read, 0, Object.class);
-                if (write != null) write = MethodHandles.dropArguments(write, 0, Object.class);
-            }
-            return warmup(field, read.asType(MethodType.genericMethodType(1)),
-                    write == null ? null : write.asType(MethodType.methodType(void.class, Object.class, Object.class)));
-        } catch (IllegalAccessException e) {
-            FieldProcessor<T> fallback = reflective(field, accessible, readOnly);
-            this.getter = fallback.getter;
-            this.setter = fallback.setter;
-            return fallback;
+    // Both bindings are replaced after warmup. No counters or initialization checks
+    // remain in the steady-state get/set path.
+    private final class Warmup implements Function<Object, T>, BiConsumer<Object, T> {
+        private final Field field;
+        private final boolean readOnly;
+        private final AtomicInteger remaining = new AtomicInteger(SPECIALIZE_AFTER);
+        private volatile MethodHandle read;
+        private volatile MethodHandle write;
+
+        Warmup(Field field) {
+            this.field = field;
+            this.readOnly = Modifier.isFinal(field.getModifiers());
         }
-    }
 
-    private FieldProcessor<T> warmup(Field field, MethodHandle read, MethodHandle write) {
-        AtomicInteger remaining = new AtomicInteger(SPECIALIZE_AFTER);
-        return new FieldProcessor<>(target -> {
-            if (remaining.decrementAndGet() == 0) specialize(field, read, write);
-            return invokeGetter(read, target);
-        }, write == null ? readOnly(field) : (target, value) -> {
-            if (remaining.decrementAndGet() == 0) specialize(field, read, write);
-            invokeSetter(write, target, value);
-        });
+        @Override
+        public T apply(Object target) {
+            MethodHandle handle = read;
+            if (handle == null) handle = link(true);
+            if (handle == null) return getter.apply(target);
+            if (remaining.decrementAndGet() == 0) finish();
+            return invokeGetter(handle, target);
+        }
+
+        @Override
+        public void accept(Object target, T value) {
+            MethodHandle handle = write;
+            if (handle == null) handle = link(false);
+            if (handle == null) {
+                setter.accept(target, value);
+                return;
+            }
+            if (remaining.decrementAndGet() == 0) finish();
+            invokeSetter(handle, target, value);
+        }
+
+        // Only resolve the requested direction. Invoking a static handle can run
+        // <clinit> and reenter this processor, so always invoke outside the lock.
+        private synchronized MethodHandle link(boolean reading) {
+            MethodHandle cached = reading ? read : write;
+            if (cached != null) return cached;
+            boolean accessible = field.trySetAccessible();
+            try {
+                MethodHandles.Lookup lookup = MethodHandles.lookup();
+                MethodHandle handle = reading ? lookup.unreflectGetter(field) : lookup.unreflectSetter(field);
+                if (Modifier.isStatic(field.getModifiers())) {
+                    handle = MethodHandles.dropArguments(handle, 0, Object.class);
+                }
+                // Keep invokeExact in the specialized accessor: adapting there on every
+                // call can prevent HotSpot from eliminating primitive boxing.
+                if (reading) {
+                    read = handle.asType(MethodType.genericMethodType(1));
+                    return read;
+                }
+                write = handle.asType(MethodType.methodType(void.class, Object.class, Object.class));
+                return write;
+            } catch (IllegalAccessException e) {
+                FieldProcessor<T> fallback = reflective(field, accessible, readOnly);
+                getter = fallback.getter;
+                setter = fallback.setter;
+                return null;
+            }
+        }
+
+        private void finish() {
+            if (read == null && link(true) == null) return;
+            if (!readOnly && write == null && link(false) == null) return;
+            specialize(field, read, write);
+        }
     }
 
     @SuppressWarnings("unchecked")
