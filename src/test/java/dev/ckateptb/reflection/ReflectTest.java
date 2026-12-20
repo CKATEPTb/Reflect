@@ -13,6 +13,7 @@ import org.junit.jupiter.api.Timeout;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.NoSuchElementException;
 import java.util.concurrent.CyclicBarrier;
 import java.util.concurrent.ExecutorCompletionService;
@@ -257,6 +258,31 @@ class ReflectTest {
         assertEquals(2054L, pair.invoke(2, 4L).getValue());
         assertEquals(2056L, pair.invoke(new Object[]{3L, 5L}).getValue());
         assertEquals(5L, constructor.invoke(new Object[]{5}).getValue().value);
+    }
+
+    @Test
+    void unaryAdaptersAcceptExactWrappersAndOnlyValidPrimitiveWidening() {
+        var type = Reflect.on(Calls.class);
+        var small = type.getMethodWithNameAndParameters("echo", short.class);
+        var ratio = type.getMethodWithNameAndParameters("echo", float.class);
+        var measure = type.getMethodWithNameAndParameters("echo", double.class);
+        assertEquals((short) 42, small.invoke((byte) 42).getValue());
+        assertEquals((short) 7, small.invoke(new Object[]{(short) 7}).getValue());
+        assertEquals(65f, ratio.invoke('A').getValue());
+        assertEquals(1.5f, ratio.invoke(1.5f).getValue());
+        assertEquals(1.5d, measure.invoke(new Object[]{1.5f}).getValue());
+        assertEquals(2.5d, measure.invoke(2.5d).getValue());
+        assertEquals(ClassCastException.class,
+                assertThrows(RuntimeException.class, () -> small.invoke(42)).getCause().getClass());
+        var exactOnly = Map.<Class<?>, Object>of(boolean.class, true, byte.class, (byte) 1, char.class, 'a');
+        exactOnly.forEach((primitive, value) -> {
+            var echo = type.getMethodWithNameAndParameters("echo", primitive);
+            assertEquals(value, echo.invoke(value).getValue());
+            assertEquals(ClassCastException.class,
+                    assertThrows(RuntimeException.class, () -> echo.invoke(42)).getCause().getClass());
+            assertEquals(NullPointerException.class,
+                    assertThrows(RuntimeException.class, () -> echo.invoke((Object) null)).getCause().getClass());
+        });
     }
 
     @Test
@@ -544,6 +570,12 @@ class ReflectTest {
         private long add(long offset) { return value + offset; }
         private long pair(long a, long b) { return value + a + b; }
         private static Object identity(Object value) { return value; }
+        private static short echo(short value) { return value; }
+        private static float echo(float value) { return value; }
+        private static double echo(double value) { return value; }
+        private static boolean echo(boolean value) { return value; }
+        private static byte echo(byte value) { return value; }
+        private static char echo(char value) { return value; }
     }
 
     private static final class Collisions {
